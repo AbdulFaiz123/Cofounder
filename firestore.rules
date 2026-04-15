@@ -1,0 +1,89 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function matchDoc(matchId) {
+      return get(/databases/$(database)/documents/matches/$(matchId));
+    }
+
+    function isMatchMember(matchId) {
+      return signedIn()
+        && matchDoc(matchId).data.users is list
+        && request.auth.uid in matchDoc(matchId).data.users;
+    }
+
+    function chatDoc(chatId) {
+      return get(/databases/$(database)/documents/chats/$(chatId));
+    }
+
+    function isChatMember(chatId) {
+      return signedIn()
+        && chatDoc(chatId).data.members is list
+        && request.auth.uid in chatDoc(chatId).data.members;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == request.auth.uid;
+
+      allow update: if isOwner(uid)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if false;
+    }
+
+    match /interests/{interestId} {
+      allow read: if signedIn();
+
+      // Keep this only if you still allow direct client writes.
+      // If all interest creation now happens via API route, you can set create to false later.
+      allow create: if signedIn()
+        && request.resource.data.fromUserId == request.auth.uid
+        && request.resource.data.toUserId is string
+        && request.resource.data.fromUserId != request.resource.data.toUserId;
+
+      allow update, delete: if false;
+    }
+
+    match /matches/{matchId} {
+      // Temporary MVP choice for your current query-based matches page.
+      allow read: if signedIn();
+
+      // Sensitive updates should happen from backend/API route.
+      allow create, update, delete: if false;
+    }
+
+    match /chats/{chatId} {
+      allow read: if isChatMember(chatId);
+      allow create, update, delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if isChatMember(chatId);
+        allow create, update, delete: if false;
+      }
+    }
+
+    match /trialProjects/{matchId} {
+      allow read: if isMatchMember(matchId);
+
+      // Trial writes should now happen from backend/API routes.
+      allow create, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
